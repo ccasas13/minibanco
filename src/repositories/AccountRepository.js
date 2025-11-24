@@ -102,12 +102,30 @@ class AccountRepository {
                             return;
                         }
                         
-                        // Actualizar balance
+                        // Actualizar balance con validación
                         const balanceChange = type === 'deposito' ? amount : -amount;
-                        db.run(
-                            'UPDATE accounts SET balance = balance + ? WHERE accountId = ?',
-                            [balanceChange, accountId],
-                            function(err) {
+                        let updateQuery;
+                        
+                        if (type === 'retiro') {
+                            // Para retiros, validar que el balance no quede negativo
+                            updateQuery = 'UPDATE accounts SET balance = balance - ? WHERE accountId = ? AND balance >= ?';
+                            db.run(updateQuery, [amount, accountId, amount], function(err) {
+                                if (err) {
+                                    db.run('ROLLBACK');
+                                    reject(err);
+                                } else if (this.changes === 0) {
+                                    // No se actualizó ninguna fila = saldo insuficiente
+                                    db.run('ROLLBACK');
+                                    reject(new Error('Saldo insuficiente para realizar el retiro'));
+                                } else {
+                                    db.run('COMMIT');
+                                    AccountRepository.findById(accountId).then(resolve).catch(reject);
+                                }
+                            });
+                        } else {
+                            // Para depósitos, actualización normal
+                            updateQuery = 'UPDATE accounts SET balance = balance + ? WHERE accountId = ?';
+                            db.run(updateQuery, [amount, accountId], function(err) {
                                 if (err) {
                                     db.run('ROLLBACK');
                                     reject(err);
@@ -115,8 +133,8 @@ class AccountRepository {
                                     db.run('COMMIT');
                                     AccountRepository.findById(accountId).then(resolve).catch(reject);
                                 }
-                            }
-                        );
+                            });
+                        }
                     }
                 );
             });
